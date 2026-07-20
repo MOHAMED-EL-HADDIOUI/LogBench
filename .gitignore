@@ -10,7 +10,7 @@ build/
 vector_store/
 embedding_cache.db
 logbench.db
-reports/
+/reports/
 evals/
 .env
 .mypy_cache/
