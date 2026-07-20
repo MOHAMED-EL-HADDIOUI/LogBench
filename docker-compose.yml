@@ -1,0 +1,17 @@
+services:
+  logbench:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./logbench.db:/app/logbench.db
+      - ./evals:/app/evals
+      - ./reports:/app/reports
+      - ./logbench.yaml:/app/logbench.yaml
+    environment:
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
+      - LOGBENCH_LOG_LEVEL=INFO
+    restart: unless-stopped

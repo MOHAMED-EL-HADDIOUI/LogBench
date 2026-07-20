@@ -1,0 +1,75 @@
+name: LogBench Evaluation Gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install LogBench
+        run: pip install -e ".[all]"
+
+      - name: Run evaluation
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          logbench ingest sample_traces.jsonl
+          logbench cluster
+          logbench judge
+          logbench generate
+
+      - name: Check regression thresholds
+        run: |
+          python -c "
+          import json, sys
+          from logbench.storage.sqlite import SQLiteStorage
+          from logbench.config import load_config
+
+          config = load_config()
+          storage = SQLiteStorage(config.storage.sqlite_path)
+          metrics = storage.get_metrics_summary()
+
+          # Thresholds
+          thresholds = {
+              'max_hallucination_rate': 0.10,
+              'min_avg_quality': 5.0,
+              'max_edge_case_rate': 0.50,
+          }
+
+          passed = True
+          if metrics['hallucination_rate'] > thresholds['max_hallucination_rate']:
+              print(f'FAIL: Hallucination rate {metrics[\"hallucination_rate\"]:.1%} > {thresholds[\"max_hallucination_rate\"]:.0%}')
+              passed = False
+          if metrics['avg_quality'] < thresholds['min_avg_quality']:
+              print(f'FAIL: Avg quality {metrics[\"avg_quality\"]} < {thresholds[\"min_avg_quality\"]}')
+              passed = False
+
+          edge_rate = metrics['edge_cases'] / max(metrics['total_clusters'], 1)
+          if edge_rate > thresholds['max_edge_case_rate']:
+              print(f'WARN: Edge case rate {edge_rate:.1%} > {thresholds[\"max_edge_case_rate\"]:.0%}')
+
+          if passed:
+              print('PASS: All quality gates passed')
+          else:
+              sys.exit(1)
+          "
+
+      - name: Generate evaluation report
+        run: logbench report --format markdown
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evaluation-report
+          path: reports/

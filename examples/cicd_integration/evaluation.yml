@@ -1,0 +1,83 @@
+# Example GitHub Actions workflow for LogBench evaluation gate
+
+name: LLM Quality Gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install LogBench
+        run: pip install logbench
+
+      - name: Ingest Test Traces
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          logbench ingest examples/cicd_integration/test_traces.jsonl
+          logbench cluster
+          logbench judge
+          logbench generate
+
+      - name: Quality Gate
+        run: |
+          python -c "
+          import sys
+          from logbench.storage.sqlite import SQLiteStorage
+          from logbench.config import load_config
+
+          config = load_config()
+          storage = SQLiteStorage(config.storage.sqlite_path)
+          metrics = storage.get_metrics_summary()
+
+          print(f'Quality Score: {metrics[\"avg_quality\"]:.1f}/10')
+          print(f'Hallucination: {metrics[\"hallucination_rate\"]:.1%}')
+          print(f'Edge Cases: {metrics[\"edge_cases\"]}')
+          print(f'Clusters: {metrics[\"total_clusters\"]}')
+
+          # Fail if quality is too low
+          if metrics['avg_quality'] < 6.0:
+              print(f'FAIL: Quality {metrics[\"avg_quality\"]:.1f} < 6.0')
+              sys.exit(1)
+
+          # Warn on high hallucination
+          if metrics['hallucination_rate'] > 0.10:
+              print(f'WARN: Hallucination {metrics[\"hallucination_rate\"]:.1%} > 10%')
+
+          print('PASS')
+          "
+
+      - name: Upload Evaluation Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logbench-report
+          path: reports/
+          retention-days: 30
+
+      - name: Comment PR with Results
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const report = fs.readFileSync('reports/report_*.md', 'utf8').slice(0, 60000);
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: `## LogBench Evaluation Results\n\n${report}`
+            });

@@ -1,0 +1,77 @@
+replicaCount: 2
+
+image:
+  repository: logbench/logbench
+  tag: "2.0.0"
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 8000
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+  hosts:
+    - host: logbench.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: logbench-tls
+      hosts:
+        - logbench.example.com
+
+postgresql:
+  enabled: true
+  auth:
+    database: logbench
+    username: logbench
+    password: changeme
+  primary:
+    persistence:
+      size: 10Gi
+
+redis:
+  enabled: true
+  architecture: standalone
+  auth:
+    enabled: false
+
+worker:
+  replicaCount: 2
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: 2000m
+      memory: 4Gi
+
+api:
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 2Gi
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+
+env:
+  LOGBENCH_LOG_LEVEL: info
+  LOGBENCH_STORAGE_VECTOR_STORE: faiss
+  LOGBENCH_CLUSTER_ALGORITHM: hdbscan
+  LOGBENCH_JUDGE_PROVIDER: openai
+  LOGBENCH_JUDGE_MODEL: gpt-4o-mini
+
+secrets:
+  openaiApiKey: ""
+  anthropicApiKey: ""
+  jwtSecret: "change-me"

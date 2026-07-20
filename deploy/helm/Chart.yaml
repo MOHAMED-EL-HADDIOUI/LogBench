@@ -1,0 +1,13 @@
+apiVersion: v2
+name: logbench
+description: LogBench — Production-driven LLM evaluation platform
+type: application
+version: 0.2.0
+appVersion: "2.0.0"
+keywords:
+  - llm
+  - evaluation
+  - benchmark
+  - mlops
+maintainers:
+  - name: LogBench Team

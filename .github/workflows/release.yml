@@ -1,0 +1,67 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          pip install -e ".[dev]"
+          pip install build twine
+
+      - name: Run tests
+        run: pytest tests/ -q --tb=short
+
+      - name: Run lint
+        run: ruff check logbench/ --select F821,F841,F401,B905,B904
+
+      - name: Build package
+        run: python -m build
+
+      - name: Verify package
+        run: twine check dist/*
+
+      - name: Generate SBOM
+        run: |
+          pip list --format=json > sbom.json
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*
+            sbom.json
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          password: ${{ secrets.PYPI_API_TOKEN }}
+
+      - name: Build Docker image
+        run: |
+          docker build -t logbench/logbench:${GITHUB_REF_NAME#v} .
+          docker tag logbench/logbench:${GITHUB_REF_NAME#v} logbench/logbench:latest
+
+      - name: Push Docker image
+        run: |
+          echo ${{ secrets.DOCKER_PASSWORD }} | docker login -u ${{ secrets.DOCKER_USERNAME }} --password-stdin
+          docker push logbench/logbench:${GITHUB_REF_NAME#v}
+          docker push logbench/logbench:latest
