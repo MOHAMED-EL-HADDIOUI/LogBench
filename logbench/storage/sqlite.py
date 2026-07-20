@@ -400,3 +400,32 @@ class SQLiteStorage:
                     )
                 )
             return results
+
+    # ── Metrics ─────────────────────────────────────────────────────────────
+
+    def get_metrics_summary(self) -> dict[str, Any]:
+        with self._session() as s:
+            trace_count = s.execute(text("SELECT COUNT(*) FROM traces")).scalar() or 0
+            cluster_count = s.execute(text("SELECT COUNT(*) FROM clusters")).scalar() or 0
+            edge_count = s.execute(
+                text("SELECT COUNT(*) FROM clusters WHERE is_edge_case = 1")
+            ).scalar() or 0
+            judgment_count = s.execute(text("SELECT COUNT(*) FROM judgments")).scalar() or 0
+            dataset_count = s.execute(text("SELECT COUNT(*) FROM eval_datasets")).scalar() or 0
+
+            avg_quality_result = s.execute(text("SELECT AVG(quality) FROM judgments")).scalar()
+            avg_quality = float(avg_quality_result) if avg_quality_result else 0.0
+
+            hallucination_count = s.execute(
+                text("SELECT COUNT(*) FROM judgments WHERE hallucination = 1")
+            ).scalar() or 0
+
+            return {
+                "total_traces": trace_count,
+                "total_clusters": cluster_count,
+                "edge_cases": edge_count,
+                "judgments": judgment_count,
+                "datasets": dataset_count,
+                "avg_quality": round(avg_quality, 2),
+                "hallucination_rate": round(hallucination_count / max(judgment_count, 1), 4),
+            }

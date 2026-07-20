@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from logbench.clustering.cluster import ClusteringEngine
 from logbench.clustering.edge_cases import EdgeCaseDetector
@@ -16,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 @task(max_retries=2)
-async def cluster_task() -> dict:
+async def cluster_task() -> dict[str, Any]:
     """Background task: cluster embedded traces and detect edge cases."""
     config = AppConfig()
     storage = SQLiteStorage(config.storage.sqlite_path)
@@ -40,10 +41,15 @@ async def cluster_task() -> dict:
     clusters = detector.detect(clusters, traces, embeddings)
 
     # Save
-    storage.delete_clusters()
     for c in clusters:
         storage.save_cluster(c)
 
-    logger.info("Clustering complete: %d clusters, %d edge cases",
-                len(clusters), sum(1 for c in clusters if c.is_edge_case))
-    return {"clusters": len(clusters), "edge_cases": sum(1 for c in clusters if c.is_edge_case)}
+    logger.info(
+        "Clustering complete: %d clusters, %d edge cases",
+        len(clusters),
+        sum(1 for c in clusters if c.is_edge_case),
+    )
+    return {
+        "clusters": len(clusters),
+        "edge_cases": sum(1 for c in clusters if c.is_edge_case),
+    }

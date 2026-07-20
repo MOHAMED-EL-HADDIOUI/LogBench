@@ -30,7 +30,7 @@ class EmbeddingEncoder:
             )
             self._cache_db.commit()
 
-    def _get_model(self):
+    def _get_model(self) -> Any:
         """Lazy-load the sentence-transformers model."""
         if self._model is None:
             if self.config.provider == "sentence-transformers":
@@ -140,4 +140,4 @@ class EmbeddingEncoder:
         if self.config.provider == "openai":
             return 1536
         model = self._get_model()
-        return model.get_sentence_embedding_dimension()  # type: ignore[union-attr]
+        return int(model.get_sentence_embedding_dimension())  # type: ignore[union-attr]

@@ -48,7 +48,7 @@ class FAISSVectorStore(VectorStore):
         self.dimension = dimension
         self.path = Path(path)
         self.path.mkdir(parents=True, exist_ok=True)
-        self._index = None
+        self._index: Any = None
         self._id_map: list[str] = []
         self._metadata: list[dict[str, Any]] = []
         self._id_to_idx: dict[str, int] = {}
@@ -131,14 +131,14 @@ class FAISSVectorStore(VectorStore):
 
     async def count(self) -> int:
         self._ensure_index()
-        return self._index.ntotal  # type: ignore[union-attr]
+        return int(self._index.ntotal)  # type: ignore[union-attr]
 
     async def save(self) -> None:
         self._ensure_index()
         try:
             import faiss
 
-            faiss.write_index(self._index, str(self.path / "index.faiss"))  # type: ignore[union-attr]
+            faiss.write_index(self._index, str(self.path / "index.faiss"))
         except (ImportError, AttributeError):
             pass
         (self.path / "id_map.json").write_text(json.dumps(self._id_map))
@@ -177,7 +177,7 @@ class QdrantVectorStore(VectorStore):
         self.url = url
         self.collection = collection
         self.dimension = dimension
-        self._client = None
+        self._client: Any = None
 
     async def initialize(self) -> None:
         try:
@@ -259,7 +259,7 @@ class ChromaVectorStore(VectorStore):
     def __init__(self, path: str = "chroma_store", collection: str = "logbench") -> None:
         self.path = path
         self.collection_name = collection
-        self._collection = None
+        self._collection: Any = None
 
     async def initialize(self) -> None:
         try:

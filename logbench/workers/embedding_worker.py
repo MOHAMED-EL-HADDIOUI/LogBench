@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from logbench.config import AppConfig
 from logbench.embeddings.encoder import EmbeddingEncoder
@@ -14,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 
 @task(max_retries=2)
-async def embed_task() -> dict:
+async def embed_task() -> dict[str, Any]:
     """Background task: generate embeddings for all unembedded traces."""
     config = AppConfig()
     storage = SQLiteStorage(config.storage.sqlite_path)
@@ -29,7 +30,7 @@ async def embed_task() -> dict:
     embeddings = encoder.encode(texts)
 
     # Store embeddings
-    for trace, embedding in zip(traces, embeddings, strict=False):
+    for trace, _embedding in zip(traces, embeddings, strict=False):
         storage.update_trace_status(trace.trace_id, TraceStatus.EMBEDDED)
 
     logger.info("Embedded %d traces", len(traces))
