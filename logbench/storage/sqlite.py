@@ -18,6 +18,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
+from typing import Any
+
 from logbench.models import (
     Cluster,
     EvalDataset,

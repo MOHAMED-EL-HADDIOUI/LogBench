@@ -6,6 +6,8 @@ import logging
 import sqlite3
 from pathlib import Path
 
+from typing import Any
+
 from logbench.config import EmbeddingConfig
 
 logger = logging.getLogger(__name__)
