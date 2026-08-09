@@ -17,6 +17,10 @@ RUN pip install --no-cache-dir -e ".[dev]" 2>/dev/null || pip install --no-cache
 # Copy source
 COPY . .
 
+# Run as non-root user
+RUN useradd --create-home appuser && chown -R appuser /app
+USER appuser
+
 # Expose API port
 EXPOSE 8000
 

@@ -9,9 +9,24 @@ from sklearn.cluster import AgglomerativeClustering, KMeans
 from sklearn.metrics import silhouette_score
 
 from logbench.config import ClusterConfig
-from logbench.models import Cluster, Trace
+from logbench.models import Cluster, Trace, EdgeCaseType
 
 logger = logging.getLogger(__name__)
+
+# Cluster label emitted by HDBSCAN for noise / non-assigned points.
+NOISE_LABEL = -1
+
+
+def _normalize_rows(X: np.ndarray) -> np.ndarray:
+    """L2-normalize rows to unit length for cosine affinity.
+
+    Used before KMeans / HDBSCAN so that euclidean distance on the
+    normalized vectors is equivalent to cosine similarity (which is the
+    intended semantic distance for text embeddings). Handles zero rows.
+    """
+    norms = np.linalg.norm(X, axis=1, keepdims=True)
+    norms[norms == 0] = 1.0
+    return X / norms
 
 
 class ClusteringEngine:
@@ -38,6 +53,7 @@ class ClusteringEngine:
             ]
 
         X = np.array(embeddings, dtype=np.float32)
+        X = _normalize_rows(X)  # cosine affinity needs unit-norm inputs
 
         # Optional UMAP dimensionality reduction
         if self.config.use_umap and X.shape[1] > self.config.umap_n_components:
@@ -58,7 +74,7 @@ class ClusteringEngine:
         return clusters
 
     def _reduce_umap(self, X: np.ndarray) -> np.ndarray:
-        """Apply UMAP dimensionality reduction."""
+        """Apply UMAP dimensionality reduction (seeded for reproducibility)."""
         try:
             import umap
 
@@ -66,7 +82,7 @@ class ClusteringEngine:
                 n_neighbors=min(self.config.umap_n_neighbors, len(X) - 1),
                 n_components=self.config.umap_n_components,
                 metric="cosine",
-                random_state=42,
+                random_state=self.config.random_state,
             )
             return reducer.fit_transform(X)
         except ImportError:
@@ -106,14 +122,14 @@ class ClusteringEngine:
         return km.fit_predict(X)
 
     def _hdbscan(self, X: np.ndarray) -> np.ndarray:
-        """HDBSCAN clustering."""
+        """HDBSCAN clustering (cosine — matches the UMAP reduction space)."""
         try:
             import hdbscan
 
             clusterer = hdbscan.HDBSCAN(
                 min_cluster_size=min(self.config.min_cluster_size, len(X)),
                 min_samples=self.config.min_samples,
-                metric="euclidean",
+                metric="cosine",
                 cluster_selection_method="eom",
             )
             return clusterer.fit_predict(X)
@@ -134,11 +150,25 @@ class ClusteringEngine:
         embeddings: list[list[float]],
         labels: np.ndarray,
     ) -> list[Cluster]:
-        """Build Cluster objects from labels."""
+        """Build Cluster objects from labels, excluding noise (NOISE_LABEL).
+
+        HDBSCAN emits -1 for points it cannot assign. Previously those points
+        became a spurious "cluster" of everything-else that polluted reports.
+        """
         cluster_map: dict[int, list[int]] = {}
+        noise_indices: list[int] = []
         for i, label in enumerate(labels):
             label_int = int(label)
+            if label_int == NOISE_LABEL:
+                noise_indices.append(i)
+                continue
             cluster_map.setdefault(label_int, []).append(i)
+
+        if noise_indices:
+            logger.info(
+                "Excluded %d unassigned (noise) traces from clustering output",
+                len(noise_indices),
+            )
 
         clusters = []
         for cid, indices in sorted(cluster_map.items()):
@@ -157,6 +187,7 @@ class ClusteringEngine:
                 centroid=centroid,
                 size=len(indices),
                 representative_samples=representative,
+                is_edge_case=bool(cid == NOISE_LABEL),  # safety net (unused today)
             )
             clusters.append(cluster)
 

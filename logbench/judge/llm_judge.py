@@ -11,6 +11,7 @@ from typing import Any
 from logbench.config import JudgeConfig
 from logbench.judge.prompts import JUDGE_RUBRIC_TEMPLATE, SPOT_CHECK_TEMPLATE
 from logbench.models import Cluster, Judgment, Trace
+from logbench.security_ai.sanitize import sanitize_prompt_content
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +22,8 @@ class LLMJudge:
     def __init__(self, config: JudgeConfig) -> None:
         self.config = config
         self._client = None
+        if config.seed is not None:
+            random.seed(config.seed)
 
     def _get_client(self) -> Any:
         """Get or create the LLM client."""
@@ -57,8 +60,10 @@ class LLMJudge:
             is_edge_case=cluster.is_edge_case,
             samples=[
                 {
-                    "query": t.user_query[:500],
-                    "response": t.assistant_response[:500],
+                    # Frame + neutralize untrusted trace content to defeat
+                    # prompt injection embedded in production logs.
+                    "query": sanitize_prompt_content(t.user_query, maxlen=500),
+                    "response": sanitize_prompt_content(t.assistant_response, maxlen=500),
                     "model": t.model,
                     "latency": t.latency,
                     "feedback": t.feedback,
@@ -115,8 +120,8 @@ class LLMJudge:
         results = []
         for trace in sampled:
             prompt = SPOT_CHECK_TEMPLATE.render(
-                query=trace.user_query[:500],
-                response=trace.assistant_response[:500],
+                query=sanitize_prompt_content(trace.user_query, maxlen=500),
+                response=sanitize_prompt_content(trace.assistant_response, maxlen=500),
                 model=trace.model,
                 latency=trace.latency,
                 feedback=trace.feedback,
@@ -124,6 +129,8 @@ class LLMJudge:
             try:
                 raw = self._call_llm(prompt)
                 parsed = self._parse_json_response(raw)
+                # Validate that field values are sane before returning them.
+                parsed = _validate_spot_check_output(parsed)
                 parsed["trace_id"] = trace.trace_id
                 parsed["user_query"] = trace.user_query[:200]
                 results.append(parsed)
@@ -245,22 +252,23 @@ class LLMJudge:
         return resp.json()["choices"][0]["message"]["content"]
 
     def _parse_judgment(self, cluster_id: int, raw: str) -> Judgment:
-        """Parse LLM response into a Judgment object."""
+        """Parse LLM response into a Judgment object with validation."""
         data = self._parse_json_response(raw)
+        data = _validate_judgment_output(data, cluster_id)
         return Judgment(
             cluster_id=cluster_id,
-            label=data.get("label", "unknown"),
-            difficulty=data.get("difficulty", "medium"),
-            quality=int(data.get("quality", 5)),
-            hallucination=bool(data.get("hallucination", False)),
-            tool_failure=bool(data.get("tool_failure", False)),
-            safety_concern=bool(data.get("safety_concern", False)),
-            edge_case=bool(data.get("edge_case", False)),
-            reasoning_quality=int(data.get("reasoning_quality", 5)),
-            groundedness=int(data.get("groundedness", 5)),
-            reason=data.get("reason", ""),
-            primary_intent=data.get("primary_intent", ""),
-            failure_mode=data.get("failure_mode", "none"),
+            label=data["label"],
+            difficulty=data["difficulty"],
+            quality=data["quality"],
+            hallucination=data["hallucination"],
+            tool_failure=data["tool_failure"],
+            safety_concern=data["safety_concern"],
+            edge_case=data["edge_case"],
+            reasoning_quality=data["reasoning_quality"],
+            groundedness=data["groundedness"],
+            reason=data["reason"],
+            primary_intent=data["primary_intent"],
+            failure_mode=data["failure_mode"],
         )
 
     def _parse_json_response(self, raw: str) -> dict:
@@ -283,3 +291,58 @@ class LLMJudge:
                 except json.JSONDecodeError:
                     pass
             raise ValueError(f"Could not parse JSON from LLM response: {text[:200]}") from None
+
+
+# ── Output validation helpers ────────────────────────────────────────────
+
+_DIFFICULTY_VALUES = {"easy", "medium", "hard", "expert"}
+_FAILURE_MODES = {
+    "none",
+    "hallucination",
+    "wrong_answer",
+    "refusal",
+    "tool_error",
+    "incoherent",
+    "off_topic",
+    "safety_violation",
+}
+
+
+def _clamp_int(value: Any, default: int, lo: int = 1, hi: int = 10) -> int:
+    """Clamp an integer to [lo, hi], returning default on failure."""
+    try:
+        v = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, v))
+
+
+def _validate_spot_check_output(data: dict) -> dict:
+    """Sanitize and validate spot-check LLM output."""
+    out = dict(data)
+    out["approved"] = bool(data.get("approved", False))
+    out["notes"] = str(data.get("notes", ""))[:500]
+    issues = data.get("issues")
+    out["issues"] = [str(i)[:100] for i in issues] if isinstance(issues, list) else []
+    return out
+
+
+def _validate_judgment_output(data: dict, cluster_id: int) -> dict:
+    """Sanitize and validate full judgment LLM output."""
+    out = dict(data)
+    out["label"] = str(data.get("label", f"cluster_{cluster_id}"))[:100]
+    out["difficulty"] = data.get("difficulty", "medium")
+    if out["difficulty"] not in _DIFFICULTY_VALUES:
+        out["difficulty"] = "medium"
+    out["quality"] = _clamp_int(data.get("quality"), 5)
+    out["reasoning_quality"] = _clamp_int(data.get("reasoning_quality"), 5)
+    out["groundedness"] = _clamp_int(data.get("groundedness"), 5)
+    out["hallucination"] = bool(data.get("hallucination", False))
+    out["tool_failure"] = bool(data.get("tool_failure", False))
+    out["safety_concern"] = bool(data.get("safety_concern", False))
+    out["edge_case"] = bool(data.get("edge_case", False))
+    out["reason"] = str(data.get("reason", ""))[:1000]
+    out["primary_intent"] = str(data.get("primary_intent", ""))[:200]
+    fm = str(data.get("failure_mode", "none")).lower()
+    out["failure_mode"] = fm if fm in _FAILURE_MODES else "none"
+    return out

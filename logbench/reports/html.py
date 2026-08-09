@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 from pathlib import Path
 
 from logbench.models import Report
@@ -29,12 +30,13 @@ class HTMLReporter:
                     mime = {"png": "image/png", "jpg": "image/jpeg"}.get(ext, "image/png")
                     charts_html += f'<img src="data:{mime};base64,{b64}" style="max-width:100%;margin:10px 0;" />\n'
 
-        html = f"""\
+        html_doc = f"""\
 <!DOCTYPE html>
 <html>
 <head>
     <meta charset="UTF-8">
-    <title>{report.title}</title>
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
+    <title>{html.escape(report.title)}</title>
     <style>
         body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 1200px; margin: 0 auto; padding: 20px; background: #f5f5f5; }}
         h1 {{ color: #333; border-bottom: 2px solid #4C72B0; padding-bottom: 10px; }}
@@ -51,7 +53,7 @@ class HTMLReporter:
     </style>
 </head>
 <body>
-    <h1>{report.title}</h1>
+    <h1>{html.escape(report.title)}</h1>
     <p><em>Generated: {report.generated_at.strftime('%Y-%m-%d %H:%M:%S')}</em></p>
 
     <div>
@@ -66,10 +68,10 @@ class HTMLReporter:
     {charts_html}
 
     <h2>Sections</h2>
-    {"".join(f'<h3>{name}</h3><pre>{content}</pre>' for name, content in report.sections.items())}
+    {"".join(f"<h3>{html.escape(name)}</h3><pre>{html.escape(content)}</pre>" for name, content in report.sections.items())}
 </body>
 </html>"""
 
         output_path = self.output_dir / f"report_{report.period}.html"
-        output_path.write_text(html, encoding="utf-8")
+        output_path.write_text(html_doc, encoding="utf-8")
         return str(output_path)

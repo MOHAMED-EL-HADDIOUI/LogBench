@@ -9,6 +9,7 @@ import httpx
 
 from logbench.config import AppConfig
 from logbench.models import EvalItem, ModelResult, RegressionResult
+from logbench.security.ssrf import SSRFValidationError, validate_url
 from logbench.storage.sqlite import SQLiteStorage
 
 logger = logging.getLogger(__name__)
@@ -154,6 +155,12 @@ class RegressionEvaluator:
         endpoint: str,
         api_key: str | None = None,
     ) -> str:
+        # SSRF guard: block private/internal hosts before touching the network.
+        try:
+            validate_url(endpoint)
+        except SSRFValidationError as e:
+            raise ValueError(f"Blocked outbound endpoint: {e}") from e
+
         headers: dict[str, str] = {"Content-Type": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"

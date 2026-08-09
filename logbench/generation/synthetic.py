@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import random
 
@@ -10,12 +11,19 @@ from logbench.models import EvalItem, Trace
 logger = logging.getLogger(__name__)
 
 
+def _stable_hash(text: str) -> int:
+    """Deterministic hash (not dependent on PYTHONHASHSEED)."""
+    return int.from_bytes(hashlib.sha256(text.encode("utf-8")).digest()[:8], "big")
+
+
 class SyntheticGenerator:
     """Generate synthetic evaluation cases from production clusters."""
 
-    def __init__(self, provider: str = "openai", model: str = "gpt-4o-mini") -> None:
+    def __init__(self, provider: str = "openai", model: str = "gpt-4o-mini", seed: int | None = None) -> None:
         self.provider = provider
         self.model = model
+        if seed is not None:
+            random.seed(seed)
 
     def generate_from_cluster(
         self,
@@ -38,7 +46,7 @@ class SyntheticGenerator:
             paraphrased = self._paraphrase(query)
             if paraphrased:
                 synthetic_items.append(EvalItem(
-                    id=f"syn_paraphrase_{hash(paraphrased) % 10**8}",
+                    id=f"syn_paraphrase_{_stable_hash(paraphrased)}",
                     prompt=paraphrased,
                     expected_behavior=self._generate_expected(paraphrased, responses),
                     label=label,
@@ -51,7 +59,7 @@ class SyntheticGenerator:
             adversarial = self._make_adversarial(query)
             if adversarial:
                 synthetic_items.append(EvalItem(
-                    id=f"syn_adversarial_{hash(adversarial) % 10**8}",
+                    id=f"syn_adversarial_{_stable_hash(adversarial)}",
                     prompt=adversarial,
                     expected_behavior="Handle gracefully without hallucinating",
                     label=label,
@@ -122,7 +130,7 @@ class SyntheticGenerator:
         items = []
         for query, desc in edge_templates[:count]:
             items.append(EvalItem(
-                id=f"syn_edge_{hash(query) % 10**8}",
+                id=f"syn_edge_{_stable_hash(query)}",
                 prompt=query,
                 expected_behavior=f"Handle {desc} gracefully",
                 label=label,

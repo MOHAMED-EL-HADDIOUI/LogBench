@@ -14,4 +14,10 @@ services:
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
       - LOGBENCH_LOG_LEVEL=INFO
+      # Security: enable auth with a strong JWT secret (>=32 chars, random).
+      # Generate one with:  openssl rand -hex 32
+      - LOGBENCH_AUTH_ENABLED=${LOGBENCH_AUTH_ENABLED:-0}
+      - LOGBENCH_JWT_SECRET=${LOGBENCH_JWT_SECRET:-}
+      - LOGBENCH_ADMIN_USERNAME=${LOGBENCH_ADMIN_USERNAME:-admin}
+      - LOGBENCH_ADMIN_PASSWORD=${LOGBENCH_ADMIN_PASSWORD:-}
     restart: unless-stopped

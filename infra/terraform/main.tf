@@ -51,6 +51,8 @@ resource "aws_db_instance" "logbench" {
   backup_retention_period = var.environment == "production" ? 14 : 7
   multi_az               = var.environment == "production"
 
+  enabled_cloudwatch_logs_exports = ["postgresql"]
+
   tags = {
     Environment = var.environment
     Project     = "logbench"

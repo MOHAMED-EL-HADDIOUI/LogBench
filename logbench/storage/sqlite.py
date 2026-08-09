@@ -47,6 +47,7 @@ class TraceRow(Base):  # type: ignore[valid-type]
     metadata_json = Column(Text, default="{}")
     content_hash = Column(String, index=True)
     status = Column(String, default=TraceStatus.RAW.value)
+    tenant_id = Column(String, nullable=True, index=True)  # multi-tenancy
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -62,6 +63,7 @@ class ClusterRow(Base):  # type: ignore[valid-type]
     edge_case_types_json = Column(Text, default="[]")
     edge_case_confidence = Column(Float, default=0.0)
     representative_samples_json = Column(Text, default="[]")
+    tenant_id = Column(String, nullable=True, index=True)  # multi-tenancy
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -82,6 +84,7 @@ class JudgmentRow(Base):  # type: ignore[valid-type]
     reason = Column(Text, default="")
     primary_intent = Column(String, default="")
     failure_mode = Column(String, default="")
+    tenant_id = Column(String, nullable=True, index=True)  # multi-tenancy
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -126,7 +129,7 @@ class SQLiteStorage:
 
     # ── Traces ────────────────────────────────────────────────────────────
 
-    def upsert_trace(self, trace: Trace, status: TraceStatus = TraceStatus.RAW) -> None:
+    def upsert_trace(self, trace: Trace, status: TraceStatus = TraceStatus.RAW, tenant_id: str | None = None) -> None:
         with self._session() as s:
             existing = s.get(TraceRow, trace.trace_id)
             data = {
@@ -141,6 +144,7 @@ class SQLiteStorage:
                 "metadata_json": json.dumps(trace.metadata),
                 "content_hash": trace.content_hash,
                 "status": status.value,
+                "tenant_id": tenant_id,
             }
             if existing:
                 for k, v in data.items():
@@ -167,14 +171,14 @@ class SQLiteStorage:
                 content_hash=row.content_hash or "",
             )
 
-    def list_traces(self, status: TraceStatus | None = None, limit: int = 1000) -> list[Trace]:
+    def list_traces(self, status: TraceStatus | None = None, limit: int = 1000, tenant_id: str | None = None) -> list[Trace]:
         with self._session() as s:
-            q = text("SELECT * FROM traces")
-            params: dict = {}
             if status:
-                q = text("SELECT * FROM traces WHERE status = :status")
-                params["status"] = status.value
-            q = text(str(q) + " LIMIT :limit")
+                q = text("SELECT * FROM traces WHERE status = :status LIMIT :limit")
+                params: dict = {"status": status.value}
+            else:
+                q = text("SELECT * FROM traces LIMIT :limit")
+                params = {}
             params["limit"] = limit
             rows = s.execute(q, params).fetchall()
             return [

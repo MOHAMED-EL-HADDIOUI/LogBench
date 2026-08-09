@@ -42,6 +42,14 @@ class EmbeddingEncoder:
                 logger.info("Loaded SentenceTransformer model: %s", self.config.model)
             elif self.config.provider == "openai":
                 pass  # OpenAI handled per-call
+            elif self.config.provider == "bge":
+                # BGE models via sentence-transformers
+                from sentence_transformers import SentenceTransformer
+
+                self._model = SentenceTransformer(self.config.model)
+                logger.info("Loaded BGE model: %s", self.config.model)
+            else:
+                raise ValueError(f"Unknown embedding provider: {self.config.provider}")
         return self._model
 
     def encode(self, texts: list[str]) -> list[list[float]]:
@@ -109,32 +117,45 @@ class EmbeddingEncoder:
         return results
 
     def _get_from_cache(self, text: str) -> list[float] | None:
-        """Retrieve embedding from cache."""
+        """Retrieve embedding from cache (JSON-encoded, not pickle)."""
         if self._cache_db is None or not self.config.cache_enabled:
             return None
-        text_hash = str(hash(text))
+        text_hash = self._cache_key(text)
         row = self._cache_db.execute(
             "SELECT embedding FROM cache WHERE text_hash = ? AND model = ?",
             (text_hash, self.config.model),
         ).fetchone()
         if row:
-            import pickle
+            try:
+                # JSON codec — arbitrary code from a corrupted cache cannot
+                # execute. Serializes to ~800 bytes per 384-dim embedding.
+                import json
 
-            return pickle.loads(row[0])  # noqa: S301
+                return json.loads(row[0].decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                return None
         return None
 
     def _put_in_cache(self, text: str, embedding: list[float]) -> None:
-        """Store embedding in cache."""
+        """Store embedding in cache (JSON-encoded, not pickle)."""
         if self._cache_db is None or not self.config.cache_enabled:
             return
-        import pickle
+        import json
 
-        text_hash = str(hash(text))
+        text_hash = self._cache_key(text)
+        blob = json.dumps(embedding).encode("utf-8")
         self._cache_db.execute(
             "INSERT OR REPLACE INTO cache (text_hash, embedding, model) VALUES (?, ?, ?)",
-            (text_hash, pickle.dumps(embedding), self.config.model),
+            (text_hash, blob, self.config.model),
         )
         self._cache_db.commit()
+
+    @staticmethod
+    def _cache_key(text: str) -> str:
+        """Deterministic, documented hash for cache keys (not payload security)."""
+        import hashlib
+
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
     @property
     def dimension(self) -> int:

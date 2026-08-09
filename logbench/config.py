@@ -26,6 +26,8 @@ class JudgeConfig(BaseSettings):
     max_tokens: int = 2048
     spot_check_rate: float = 0.05
     max_cluster_samples: int = 20
+    # Seed for the deterministic cluster sampling (reproducible judge runs).
+    seed: int | None = None
 
 
 class ClusterConfig(BaseSettings):
@@ -36,6 +38,8 @@ class ClusterConfig(BaseSettings):
     umap_n_neighbors: int = 15
     umap_n_components: int = 5
     min_samples: int = 3
+    # Seed used by UMAP / KMeans; set for reproducible clustering runs.
+    random_state: int = 42
 
 
 class DatasetConfig(BaseSettings):

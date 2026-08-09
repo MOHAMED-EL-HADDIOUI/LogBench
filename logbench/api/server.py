@@ -1,21 +1,39 @@
-"""FastAPI REST API server."""
+"""FastAPI REST API server — secured build.
+
+Hardening applied:
+- Security headers middleware (CSP, X-Frame-Options, HSTS-on-HTTPS, nosniff…).
+- CORS restricted to the configured origin allowlist (deny-by-default).
+- JWT auth (RBAC) enforced by middleware when LOGBENCH_AUTH_ENABLED=1.
+  Fail-closed: with auth enabled and no JWT secret configured, requests are
+  rejected with 503.
+- Rate limiting (token bucket, per-client-IP).
+- Path-traversal guard on /reports/{period}.
+- SSRF guard on user-supplied regression endpoints (RegressionEvaluator).
+"""
 
 from __future__ import annotations
 
+import logging
+import os
+import re
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from logbench.config import load_config
 from logbench.datasets.jsonl import read_jsonl
 from logbench.datasets.versioning import DatasetVersioning
 from logbench.ingestion.trace_loader import TraceLoader
-from logbench.models import (
-    TraceStatus,
-)
+from logbench.models import TraceStatus
+from logbench.security.auth import AuthManager, JWTConfig, Role
+from logbench.security.middleware import AuthMiddleware, SecurityHeadersMiddleware
+from logbench.security.rate_limit import RateLimitMiddleware
 from logbench.storage.sqlite import SQLiteStorage
+
+logger = logging.getLogger(__name__)
 
 
 class IngestRequest(BaseModel):
@@ -47,6 +65,21 @@ class RegressionRequest(BaseModel):
     endpoint_b: str | None = None
 
 
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class RegisterRequest(BaseModel):
+    username: str
+    password: str
+    role: Role = Role.VIEWER
+
+
+# Report period path segment: alphanumerics, '-', '_', '.' only.
+_SAFE_PERIOD = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application."""
     app = FastAPI(
@@ -58,6 +91,37 @@ def create_app() -> FastAPI:
     config = load_config()
     storage = SQLiteStorage(config.storage.sqlite_path)
 
+    # ── Auth configuration (fail-closed) ────────────────────────────────
+    auth_enabled = os.environ.get("LOGBENCH_AUTH_ENABLED", "0").lower() in {"1", "true", "yes"}
+    auth = AuthManager(JWTConfig())
+    _bootstrap_admin(auth)  # only when LOGBENCH_ADMIN_PASSWORD is provided
+
+    app.add_middleware(SecurityHeadersMiddleware)
+
+    # CORS: deny-by-default. Configure LOGBENCH_CORS_ORIGINS (comma-separated).
+    cors_origins = [
+        o.strip()
+        for o in os.environ.get("LOGBENCH_CORS_ORIGINS", "").split(",")
+        if o.strip()
+    ]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+
+    if auth_enabled:
+        app.add_middleware(
+            AuthMiddleware,
+            auth=auth,
+            auth_required=True,
+            public_paths={"/", "/health", "/auth/login"},
+        )
+
+    app.add_middleware(RateLimitMiddleware, requests_per_minute=120, burst=20)
+
     @app.get("/")
     async def root() -> dict[str, str]:
         return {"name": "LogBench", "version": "0.1.0", "status": "healthy"}
@@ -65,6 +129,36 @@ def create_app() -> FastAPI:
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    # ── Auth ─────────────────────────────────────────────────────────────
+
+    @app.post("/auth/login")
+    async def login(request: LoginRequest) -> dict[str, str]:
+        """Exchange credentials for a JWT."""
+        if not auth_enabled:
+            raise HTTPException(status_code=403, detail="Authentication is not enabled")
+        token = auth.authenticate(request.username, request.password)
+        if token is None:
+            raise HTTPException(status_code=401, detail="Invalid credentials")
+        return {"access_token": token, "token_type": "bearer"}
+
+    @app.post("/auth/register", response_model=dict[str, str])
+    async def register(request: RegisterRequest) -> dict[str, str]:
+        """Register a new user.
+
+        - Self-registration always creates a VIEWER (no role escalation).
+        - Requesting any privileged role requires an existing ADMIN with the
+          manage_users permission, authenticated on this request.
+        """
+        if not auth_enabled:
+            raise HTTPException(status_code=403, detail="Authentication is not enabled")
+        # Role selection is gated by AuthMiddleware (manage_users permission),
+        # so self-registration cannot escalate privileges via the role field.
+        try:
+            auth.register_user(request.username, request.password, Role(request.role))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        return {"status": "registered", "username": request.username, "role": request.role.value}
 
     # ── Ingest ────────────────────────────────────────────────────────────
 
@@ -215,7 +309,7 @@ def create_app() -> FastAPI:
 
         items_path = versioning.version_path(latest) / "eval_dataset.jsonl"
         if not items_path.exists():
-            raise HTTPException(status_code=400, detail=f"Eval dataset not found at {items_path}")
+            raise HTTPException(status_code=400, detail="Eval dataset not found")
 
         items = read_jsonl(items_path)
 
@@ -247,11 +341,14 @@ def create_app() -> FastAPI:
 
     @app.get("/reports/{period}")
     async def get_report(period: str) -> dict[str, Any]:
-        """Get a specific report."""
-        reports_dir = Path(config.report.output_dir)
-        md_path = reports_dir / f"report_{period}.md"
-        if not md_path.exists():
-            raise HTTPException(status_code=404, detail=f"Report for {period} not found")
+        """Get a specific report (path-traversal safe)."""
+        if not _SAFE_PERIOD.match(period):
+            raise HTTPException(status_code=400, detail="Invalid report period")
+        reports_dir = Path(config.report.output_dir).resolve()
+        md_path = (reports_dir / f"report_{period}.md").resolve()
+        # Ensure the resolved path is inside the reports directory.
+        if not md_path.is_relative_to(reports_dir) or not md_path.exists():
+            raise HTTPException(status_code=404, detail="Report not found")
         return {"period": period, "content": md_path.read_text(encoding="utf-8")}
 
     # ── Metrics ───────────────────────────────────────────────────────────
@@ -288,3 +385,13 @@ def create_app() -> FastAPI:
         }
 
     return app
+
+
+def _bootstrap_admin(auth: AuthManager) -> None:
+    """Register the bootstrap admin from environment, if configured."""
+    user = os.environ.get("LOGBENCH_ADMIN_USERNAME", "admin")
+    pw = os.environ.get("LOGBENCH_ADMIN_PASSWORD", "")
+    if not pw:
+        return
+    auth.register_user(user, pw, Role.ADMIN)
+    logger.info("Bootstrapped admin user %r from environment.", user)

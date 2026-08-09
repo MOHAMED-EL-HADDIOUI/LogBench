@@ -5,10 +5,13 @@ from __future__ import annotations
 import importlib
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+_ALLOWED_MODULE_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*\Z")
 
 
 class PluginMetadata:
@@ -46,9 +49,14 @@ class PluginMetadata:
 class PluginRegistry:
     """Registry for custom plugins — evaluators, metrics, connectors, policies."""
 
-    def __init__(self, storage_path: str = "marketplace") -> None:
+    def __init__(
+        self,
+        storage_path: str = "marketplace",
+        allowed_prefixes: tuple[str, ...] = ("logbench",),
+    ) -> None:
         self.path = Path(storage_path)
         self.path.mkdir(parents=True, exist_ok=True)
+        self.allowed_prefixes = allowed_prefixes
         self._plugins: dict[str, PluginMetadata] = {}
         self._loaded: dict[str, Any] = {}
         self._load()
@@ -114,6 +122,14 @@ class PluginRegistry:
 
         try:
             module_path, class_name = meta.entry_point.rsplit(".", 1)
+            if not _ALLOWED_MODULE_RE.fullmatch(module_path):
+                raise ImportError(f"Plugin {name} has an invalid entry point: {meta.entry_point}")
+            if not any(module_path.startswith(prefix) for prefix in self.allowed_prefixes):
+                raise ImportError(
+                    f"Plugin {name} entry point {meta.entry_point} is not in the allowed "
+                    f"namespaces: {', '.join(self.allowed_prefixes)}"
+                )
+            # nosemgrep: python.lang.security.audit.non-literal-import, python.lang.security.audit.non-literal-import.non-literal-import -- module path validated against an explicit namespace allowlist (see allowed_prefixes) and a strict dotted-name pattern above
             module = importlib.import_module(module_path)
             cls = getattr(module, class_name)
             instance = cls(**(config or {}))

@@ -8,6 +8,8 @@ from typing import Any
 
 import httpx
 
+from logbench.security.ssrf import SSRFValidationError, validate_url
+
 logger = logging.getLogger(__name__)
 
 
@@ -99,8 +101,12 @@ class ConnectorRegistry:
 
     def send_slack(self, webhook_url: str, message: str) -> bool:
         try:
+            validate_url(webhook_url)  # SSRF guard
             resp = httpx.post(webhook_url, json={"text": message}, timeout=10)
             return resp.status_code == 200
+        except (SSRFValidationError, ValueError) as e:
+            logger.error("Slack notification blocked: %s", e)
+            return False
         except Exception as e:
             logger.error("Slack notification failed: %s", e)
             return False

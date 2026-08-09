@@ -181,8 +181,8 @@ def _create_sample_data() -> str:
         {"trace_id": "demo_015", "user_query": "SQL vs NoSQL?", "assistant_response": "SQL for structured data, NoSQL for flexibility.", "model": "gpt-4o", "latency": 389, "tokens": 189},
     ]
 
-    path = Path(tempfile.mktemp(suffix=".jsonl"))
-    with open(path, "w") as f:
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".jsonl", mode="w") as f:
+        path = Path(f.name)
         for t in traces:
             f.write(json.dumps(t) + "\n")
     return str(path)

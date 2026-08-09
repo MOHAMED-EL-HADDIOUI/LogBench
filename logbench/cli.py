@@ -317,8 +317,17 @@ def serve(
     port: int = typer.Option(8000, help="Port"),
 ) -> None:
     """Start the LogBench API server."""
+    import os
+
     import uvicorn
 
+    auth_enabled = os.environ.get("LOGBENCH_AUTH_ENABLED", "0").lower() in {"1", "true", "yes"}
+    if not auth_enabled:
+        console.print(
+            "[bold yellow]WARNING: running WITHOUT authentication. "
+            "Set LOGBENCH_AUTH_ENABLED=1 (and LOGBENCH_JWT_SECRET, LOGBENCH_ADMIN_PASSWORD) "
+            "before exposing this server outside localhost.[/]"
+        )
     console.print(f"[bold blue]Starting LogBench API on {host}:{port}...[/]")
     uvicorn.run("logbench.api.server:create_app", host=host, port=port, factory=True)
 

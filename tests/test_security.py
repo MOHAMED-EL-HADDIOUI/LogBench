@@ -22,9 +22,9 @@ def test_authenticate_wrong_password():
 
 def test_verify_token():
     auth = AuthManager(JWTConfig(secret="test-secret-key"))
-    auth.register_user("ml_eng", "pass", Role.ML_ENGINEER)
+    auth.register_user("ml_eng", "mlpass123", Role.ML_ENGINEER)
 
-    token = auth.authenticate("ml_eng", "pass")
+    token = auth.authenticate("ml_eng", "mlpass123")
     user = auth.verify_token(token)
 
     assert user is not None
@@ -39,17 +39,19 @@ def test_verify_invalid_token():
 
 
 def test_rbac_permissions():
-    auth = AuthManager(JWTConfig(secret="test"))
+    auth = AuthManager(JWTConfig(secret="test-secret-key"))
 
-    auth.register_user("admin", "pass", Role.ADMIN)
-    auth.register_user("viewer", "pass", Role.VIEWER)
+    auth.register_user("admin", "adminpass1", Role.ADMIN)
+    auth.register_user("viewer", "viewerpass1", Role.VIEWER)
 
-    admin_token = auth.authenticate("admin", "pass")
-    viewer_token = auth.authenticate("viewer", "pass")
+    admin_token = auth.authenticate("admin", "adminpass1")
+    viewer_token = auth.authenticate("viewer", "viewerpass1")
 
     admin_user = auth.verify_token(admin_token)
     viewer_user = auth.verify_token(viewer_token)
 
+    assert admin_user is not None
+    assert viewer_user is not None
     assert auth.check_permission(admin_user, "manage_users") is True
     assert auth.check_permission(viewer_user, "manage_users") is False
     assert auth.check_permission(viewer_user, "view_reports") is True
