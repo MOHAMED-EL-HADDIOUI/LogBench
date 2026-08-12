@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.svg" alt="LogBench Logo" width="128" height="128">
+</p>
+
 # LogBench
 
 **Enterprise LLM Quality Operating System**
@@ -6,6 +10,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Tests](https://img.shields.io/badge/tests-192%20passing-brightgreen)](#testing)
 [![Coverage](https://img.shields.io/badge/coverage-95%25+-yellow)](#testing)
+[![GitHub](https://img.shields.io/badge/GitHub-MOHAMED--EL--HADDIOUI%2FLogBench-black.svg?logo=github)](https://github.com/MOHAMED-EL-HADDIOUI/LogBench.git)
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-Mohamed%20El%20Haddioui-blue.svg?logo=linkedin)](https://www.linkedin.com/in/mohamed-el-haddioui-ba8ba8170/)
 
 LogBench continuously generates evaluation datasets from **real production logs** instead of static hand-picked examples. It clusters similar interactions, detects edge cases, auto-labels with an LLM judge, and produces versioned evaluation datasets that evolve with your users.
 
